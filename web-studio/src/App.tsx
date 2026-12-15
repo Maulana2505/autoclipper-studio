@@ -202,11 +202,52 @@ export default function App() {
         : "Mengekstrak audio, transkripsi, & mendeteksi momen viral..."
     );
 
+
+  const fetchViaLaptopAndUpload = async (
+    jId: string,
+    url: string,
+    mode: "audio" | "preview" | "hq",
+    filename: string,
+    startSec?: number,
+    endSec?: number
+  ) => {
+    const r = await fetch("/local-api/fetch-and-upload", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        backendUrl: backendUrl.replace(/\/$/, ""),
+        jobId: jId,
+        url,
+        mode,
+        filename,
+        startSec,
+        endSec,
+      }),
+    });
+    if (!r.ok) {
+      const errData = await r.json().catch(() => ({}));
+      throw new Error(errData.error || (await r.text()));
+    }
+  };
+
     try {
-      const res = await fetch(`${backendUrl}/api/analyze`, {
+      const cleanBackend = backendUrl.replace(/\/$/, "");
+      const newJobId = "job_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      setLoadingText("Mengunduh audio YouTube via IP laptop & mengirim ke InstaBox...");
+      for (let idx = 0; idx < validUrls.slice(0, 3).length; idx++) {
+        await fetchViaLaptopAndUpload(newJobId, validUrls[idx], "audio", `audio_pov_${idx}.m4a`);
+      }
+
+      setLoadingText(
+        validUrls.length > 1
+          ? "Menyelaraskan audio Multi-POV, transkripsi, & deteksi momen..."
+          : "Mengekstrak audio, transkripsi, & mendeteksi momen viral..."
+      );
+      const res = await fetch(`${cleanBackend}/api/analyze`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          job_id: newJobId,
           urls: validUrls,
           llm_provider: llmProvider,
           api_key: apiKey,
@@ -242,7 +283,20 @@ export default function App() {
     setLoadingText("Menyiapkan potongan video preview dari InstaBox...");
     setLoading(true);
     try {
-      const res = await fetch(`${backendUrl}/api/prepare-preview`, {
+      const cleanBackend = backendUrl.replace(/\/$/, "");
+      for (let idx = 0; idx < validUrls.slice(0, 3).length; idx++) {
+        const povStart = Math.max(0, clip.start_sec + (offs[idx] || 0));
+        const povEnd = Math.max(povStart + 1.0, clip.end_sec + (offs[idx] || 0));
+        await fetchViaLaptopAndUpload(
+          jId,
+          validUrls[idx],
+          "preview",
+          `prev_${Math.trunc(clip.start_sec)}_pov${idx}.mp4`,
+          povStart,
+          povEnd
+        );
+      }
+      const res = await fetch(`${cleanBackend}/api/prepare-preview`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -326,8 +380,21 @@ export default function App() {
     setRendering(true);
     setDownloadUrl("");
     try {
+      const cleanBackend = backendUrl.replace(/\/$/, "");
       const validUrls = urls.map((u) => u.trim()).filter(Boolean);
-      const res = await fetch(`${backendUrl}/api/render`, {
+      for (let idx = 0; idx < validUrls.slice(0, 3).length; idx++) {
+        const povStart = Math.max(0, currentClip.start_sec + (offsets[idx] || 0));
+        const povEnd = Math.max(povStart + 1.0, currentClip.end_sec + (offsets[idx] || 0));
+        await fetchViaLaptopAndUpload(
+          jobId,
+          validUrls[idx],
+          "hq",
+          `hq_${Math.trunc(currentClip.start_sec)}_pov${idx}.mp4`,
+          povStart,
+          povEnd
+        );
+      }
+      const res = await fetch(`${cleanBackend}/api/render`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -366,30 +433,49 @@ ${currentClip.hashtags.join(" ")}`;
   };
 
   const validUrlCount = urls.filter((u) => u.trim()).length;
+  const povBadgeColors = [
+    "bg-amber-400/15 text-amber-300 border-amber-400/30",
+    "bg-cyan-400/15 text-cyan-300 border-cyan-400/30",
+    "bg-violet-400/15 text-violet-300 border-violet-400/30",
+  ];
 
   return (
-    <div className="min-h-screen flex flex-col bg-zinc-950 text-zinc-100">
+    <div className="min-h-screen flex flex-col bg-[#07080d] text-zinc-100 relative overflow-x-hidden">
+      {/* Ambient Studio Glow */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 h-72 bg-[radial-gradient(ellipse_at_top,rgba(251,191,36,0.10),transparent_65%)] z-0" />
+
       {/* TOP BAR */}
-      <header className="border-b border-zinc-800 bg-zinc-900/80 backdrop-blur px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="bg-amber-400 text-zinc-950 p-2 rounded-xl font-black">
-            <Scissors className="w-5 h-5" />
+      <header className="relative z-10 border-b border-white/10 bg-[#0b0d14]/80 backdrop-blur-xl px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="bg-gradient-to-br from-amber-400 via-amber-500 to-orange-500 text-zinc-950 p-2.5 rounded-xl shadow-lg shadow-amber-500/20">
+            <Scissors className="w-5 h-5 stroke-[2.4]" />
           </div>
           <div>
-            <h1 className="font-bold text-base tracking-tight">Smart Auto-Clipper Studio</h1>
-            <p className="text-xs text-zinc-400">Multi-POV Sync • Unlimited Duration • Dual 9:16 & 16:9 Engine</p>
+            <div className="flex items-center gap-2">
+              <h1 className="font-extrabold text-base tracking-tight bg-gradient-to-r from-white via-zinc-100 to-zinc-400 bg-clip-text text-transparent">
+                Smart Auto-Clipper Studio
+              </h1>
+              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/30">
+                Multi-POV
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-400">
+              Auto-Sync Mabar • Unlimited Duration • Dual 9:16 &amp; 16:9 Engine
+            </p>
           </div>
         </div>
 
         {/* Aspect Ratio Switcher */}
-        <div className="flex items-center bg-zinc-950 p-1 rounded-xl border border-zinc-800">
+        <div className="flex items-center bg-black/50 p-1 rounded-xl border border-white/10 shadow-inner">
           <button
             onClick={() => {
               setAspectRatio("9:16");
               setLayout(makePresetLayout("blur-fit", "9:16", validUrlCount));
             }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-              aspectRatio === "9:16" ? "bg-amber-400 text-zinc-950" : "text-zinc-400 hover:text-white"
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              aspectRatio === "9:16"
+                ? "bg-gradient-to-r from-amber-400 to-orange-400 text-zinc-950 shadow-md shadow-amber-500/20"
+                : "text-zinc-400 hover:text-white"
             }`}
           >
             <Smartphone className="w-3.5 h-3.5" /> 9:16 Vertical
@@ -399,45 +485,59 @@ ${currentClip.hashtags.join(" ")}`;
               setAspectRatio("16:9");
               setLayout(makePresetLayout("single-crop", "16:9", validUrlCount));
             }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-              aspectRatio === "16:9" ? "bg-amber-400 text-zinc-950" : "text-zinc-400 hover:text-white"
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              aspectRatio === "16:9"
+                ? "bg-gradient-to-r from-amber-400 to-orange-400 text-zinc-950 shadow-md shadow-amber-500/20"
+                : "text-zinc-400 hover:text-white"
             }`}
           >
             <Monitor className="w-3.5 h-3.5" /> 16:9 Landscape
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        {/* Backend Status + URL */}
+        <div className="flex items-center gap-2 bg-black/40 border border-white/10 rounded-xl px-3 py-1.5">
+          <span
+            className={`w-2 h-2 rounded-full ${
+              backendUrl.trim() ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)] animate-pulse" : "bg-zinc-600"
+            }`}
+            title="Status URL InstaBox"
+          />
           <input
             value={backendUrl}
             onChange={(e) => setBackendUrl(e.target.value)}
-            placeholder="URL InstaBox"
-            className="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs w-44 text-zinc-300"
+            placeholder="URL InstaBox (https://...)"
+            className="bg-transparent text-xs w-56 text-zinc-200 placeholder:text-zinc-500 outline-none font-mono"
           />
         </div>
       </header>
 
-      {/* SMART INPUT BAR */}
-      <section className="border-b border-zinc-800 bg-zinc-900/40 px-5 py-4">
+      {/* SMART INPUT DOCK */}
+      <section className="relative z-10 border-b border-white/10 bg-[#0d1018]/70 backdrop-blur-md px-5 py-4">
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
           <div className="lg:col-span-6 space-y-2">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-zinc-300">
-                Link YouTube (1 Link = Solo, 2–3 Link = Auto-Sync Mabar Multi-POV)
+              <label className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                Link YouTube (1 Link = Solo, 2–3 Link = Auto-Sync Mabar)
               </label>
               {urls.length < 3 && (
                 <button
                   onClick={() => setUrls([...urls, ""])}
-                  className="text-xs text-amber-400 hover:text-amber-300 flex items-center gap-1 font-medium"
+                  className="text-xs text-amber-300 hover:text-amber-200 bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/25 px-2.5 py-1 rounded-lg flex items-center gap-1 font-semibold transition"
                 >
                   <Plus className="w-3.5 h-3.5" /> Tambah POV Teman
                 </button>
               )}
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               {urls.map((u, idx) => (
-                <div key={idx} className="flex gap-2">
-                  <span className="bg-zinc-800 text-zinc-300 text-xs font-bold px-2.5 py-2 rounded-lg shrink-0">
+                <div key={idx} className="flex gap-2 items-center">
+                  <span
+                    className={`text-[11px] font-bold px-2.5 py-2 rounded-lg border shrink-0 ${
+                      povBadgeColors[idx] || povBadgeColors[0]
+                    }`}
+                  >
                     POV {idx + 1}
                   </span>
                   <input
@@ -447,13 +547,17 @@ ${currentClip.hashtags.join(" ")}`;
                       next[idx] = e.target.value;
                       setUrls(next);
                     }}
-                    placeholder={idx === 0 ? "Tempel URL YouTube Utama (durasi bebas)..." : "Tempel URL YouTube Teman Mabar..."}
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm focus:border-amber-400 outline-none"
+                    placeholder={
+                      idx === 0
+                        ? "Tempel URL YouTube Utama (diunduh lewat IP laptop)..."
+                        : "Tempel URL YouTube Teman Mabar..."
+                    }
+                    className="w-full bg-black/50 border border-white/10 rounded-xl px-3.5 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-400/70 focus:ring-2 focus:ring-amber-400/15 outline-none transition"
                   />
                   {idx > 0 && (
                     <button
                       onClick={() => setUrls(urls.filter((_, i) => i !== idx))}
-                      className="p-2 text-zinc-500 hover:text-red-400"
+                      className="p-2 text-zinc-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -463,13 +567,13 @@ ${currentClip.hashtags.join(" ")}`;
             </div>
           </div>
 
-          <div className="lg:col-span-4 grid grid-cols-2 gap-2">
+          <div className="lg:col-span-4 grid grid-cols-2 gap-2.5">
             <div>
-              <label className="text-xs text-zinc-400 block mb-1">Provider LLM Gratis</label>
+              <label className="text-[11px] font-medium text-zinc-400 block mb-1">Provider LLM Gratis</label>
               <select
                 value={llmProvider}
                 onChange={(e) => setLlmProvider(e.target.value as any)}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-xs"
+                className="w-full bg-black/50 border border-white/10 rounded-xl px-2.5 py-2 text-xs text-zinc-200 focus:border-amber-400/60 outline-none"
               >
                 <option value="gemini">Google Gemini (Free API)</option>
                 <option value="groq">Groq Cloud (Free API)</option>
@@ -477,22 +581,22 @@ ${currentClip.hashtags.join(" ")}`;
               </select>
             </div>
             <div>
-              <label className="text-xs text-zinc-400 block mb-1">API Key LLM</label>
+              <label className="text-[11px] font-medium text-zinc-400 block mb-1">API Key LLM</label>
               <input
                 type="password"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
                 placeholder="AIzaSy... / gsk_..."
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-xs"
+                className="w-full bg-black/50 border border-white/10 rounded-xl px-2.5 py-2 text-xs text-zinc-200 focus:border-amber-400/60 outline-none font-mono"
               />
             </div>
             <div>
-              <label className="text-xs text-zinc-400 block mb-1">Kategori & Jumlah Klip</label>
+              <label className="text-[11px] font-medium text-zinc-400 block mb-1">Kategori &amp; Klip</label>
               <div className="flex gap-1.5">
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs"
+                  className="w-full bg-black/50 border border-white/10 rounded-xl px-2 py-2 text-xs text-zinc-200 outline-none"
                 >
                   <option value="gaming">Gaming / Mabar</option>
                   <option value="podcast">Podcast / Ngobrol</option>
@@ -504,25 +608,25 @@ ${currentClip.hashtags.join(" ")}`;
                   max={15}
                   value={maxClips}
                   onChange={(e) => setMaxClips(Number(e.target.value))}
-                  className="w-16 bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-center"
+                  className="w-14 bg-black/50 border border-white/10 rounded-xl px-2 py-2 text-xs text-center font-mono text-zinc-200 outline-none"
                 />
               </div>
             </div>
             <div>
-              <label className="text-xs text-zinc-400 block mb-1">Rentang Menit (Opsional)</label>
-              <div className="flex gap-1 items-center">
+              <label className="text-[11px] font-medium text-zinc-400 block mb-1">Rentang Menit (Opsional)</label>
+              <div className="flex gap-1.5 items-center">
                 <input
                   value={startRangeMin}
                   onChange={(e) => setStartRangeMin(e.target.value)}
                   placeholder="Awal"
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs"
+                  className="w-full bg-black/50 border border-white/10 rounded-xl px-2.5 py-2 text-xs text-center font-mono outline-none"
                 />
-                <span className="text-zinc-500 text-xs">-</span>
+                <span className="text-zinc-500 text-xs">–</span>
                 <input
                   value={endRangeMin}
                   onChange={(e) => setEndRangeMin(e.target.value)}
                   placeholder="Akhir"
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs"
+                  className="w-full bg-black/50 border border-white/10 rounded-xl px-2.5 py-2 text-xs text-center font-mono outline-none"
                 />
               </div>
             </div>
@@ -532,7 +636,7 @@ ${currentClip.hashtags.join(" ")}`;
             <button
               onClick={handleAnalyze}
               disabled={loading}
-              className="w-full bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-zinc-950 font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 text-sm shadow-lg shadow-amber-400/10 transition"
+              className="w-full bg-gradient-to-r from-amber-400 via-amber-300 to-orange-400 hover:brightness-105 active:scale-[0.98] disabled:opacity-50 text-zinc-950 font-extrabold py-3 px-4 rounded-xl flex items-center justify-center gap-2 text-sm shadow-xl shadow-amber-500/20 transition-all"
             >
               {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
               {loading ? "Memproses..." : "Smart Detect"}
@@ -542,61 +646,86 @@ ${currentClip.hashtags.join(" ")}`;
       </section>
 
       {loading && (
-        <div className="bg-amber-400/10 border-b border-amber-400/30 px-5 py-2.5 text-xs text-amber-300 flex items-center justify-center gap-2">
-          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+        <div className="relative z-10 bg-gradient-to-r from-amber-500/10 via-orange-500/15 to-amber-500/10 border-b border-amber-400/25 px-5 py-2.5 text-xs text-amber-200 flex items-center justify-center gap-2.5 font-medium">
+          <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400" />
           <span>{loadingText}</span>
         </div>
       )}
 
       {/* MAIN STUDIO WORKSPACE */}
-      <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+      <main className="relative z-10 flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
         {/* LEFT SIDEBAR: KANDIDAT KLIP */}
-        <aside className="lg:col-span-3 border-r border-zinc-800 p-4 overflow-y-auto space-y-3 bg-zinc-900/20">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+        <aside className="lg:col-span-3 border-r border-white/10 p-4 overflow-y-auto space-y-3 bg-[#0a0c12]/80">
+          <div className="flex items-center justify-between pb-1 border-b border-white/5">
+            <h2 className="text-[11px] font-bold uppercase tracking-widest text-zinc-400">
               Momen Terdeteksi ({clips.length})
             </h2>
             {offsets.length > 1 && (
-              <span className="text-[11px] bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded-full border border-emerald-500/30">
+              <span className="text-[11px] font-mono bg-emerald-500/10 text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-500/30">
                 Sync: {offsets.slice(1).map((o) => `${o > 0 ? "+" : ""}${o}s`).join(", ")}
               </span>
             )}
           </div>
 
           {clips.length === 0 ? (
-            <div className="text-center py-12 text-zinc-500 text-xs space-y-2 border border-dashed border-zinc-800 rounded-xl p-4">
-              <Wand2 className="w-6 h-6 mx-auto text-zinc-600" />
-              <p>Tempel link YouTube di atas lalu klik <b>Smart Detect</b> untuk mulai.</p>
+            <div className="text-center py-14 text-zinc-500 text-xs space-y-3 border border-dashed border-white/10 rounded-2xl p-5 bg-white/[0.02]">
+              <div className="w-11 h-11 rounded-2xl bg-amber-400/10 border border-amber-400/20 flex items-center justify-center mx-auto">
+                <Wand2 className="w-5 h-5 text-amber-400" />
+              </div>
+              <div className="space-y-1">
+                <p className="font-semibold text-zinc-300">Siap Mencari Momen Viral</p>
+                <p className="text-[11px] text-zinc-500 leading-relaxed">
+                  Tempel 1–3 link YouTube di atas lalu klik <span className="text-amber-300 font-semibold">Smart Detect</span>.
+                </p>
+              </div>
             </div>
           ) : (
-            clips.map((c, idx) => (
-              <div
-                key={c.id}
-                onClick={() => selectClip(idx)}
-                className={`p-3 rounded-xl border cursor-pointer transition space-y-1.5 ${
-                  selectedClipIdx === idx
-                    ? "bg-zinc-900 border-amber-400 shadow-md"
-                    : "bg-zinc-900/40 border-zinc-800 hover:border-zinc-700"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-400/15 text-amber-300">
-                    Skor {c.viral_score}
-                  </span>
-                  <span className="text-[11px] text-zinc-400">
-                    {Math.floor(c.start_sec / 60)}:{String(Math.floor(c.start_sec % 60)).padStart(2, "0")} -{" "}
-                    {Math.floor(c.end_sec / 60)}:{String(Math.floor(c.end_sec % 60)).padStart(2, "0")}
-                  </span>
+            clips.map((c, idx) => {
+              const isSelected = selectedClipIdx === idx;
+              return (
+                <div
+                  key={c.id}
+                  onClick={() => selectClip(idx)}
+                  className={`p-3.5 rounded-2xl border cursor-pointer transition-all space-y-2 relative overflow-hidden ${
+                    isSelected
+                      ? "bg-gradient-to-br from-amber-400/12 via-zinc-900 to-zinc-900 border-amber-400/70 shadow-lg shadow-amber-500/10"
+                      : "bg-white/[0.02] border-white/10 hover:border-white/20 hover:bg-white/[0.04]"
+                  }`}
+                >
+                  {isSelected && <div className="absolute left-0 top-0 bottom-0 w-1 bg-amber-400" />}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-400/15 text-amber-300 border border-amber-400/25">
+                      Viral {c.viral_score}
+                    </span>
+                    <span className="text-[11px] font-mono text-zinc-400 bg-black/40 px-2 py-0.5 rounded-md border border-white/5">
+                      {Math.floor(c.start_sec / 60)}:{String(Math.floor(c.start_sec % 60)).padStart(2, "0")} –{" "}
+                      {Math.floor(c.end_sec / 60)}:{String(Math.floor(c.end_sec % 60)).padStart(2, "0")}
+                    </span>
+                  </div>
+                  <div className="w-full h-1 rounded-full bg-white/5 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-amber-400 to-orange-400 rounded-full"
+                      style={{ width: `${Math.min(100, Math.max(15, c.viral_score))}%` }}
+                    />
+                  </div>
+                  <p className="text-xs font-bold text-zinc-100 line-clamp-2 leading-snug">{c.title}</p>
+                  <p className="text-[11px] text-zinc-400 line-clamp-2 leading-relaxed">{c.hook_reason}</p>
                 </div>
-                <p className="text-xs font-semibold text-zinc-100 line-clamp-2">{c.title}</p>
-                <p className="text-[11px] text-zinc-400 line-clamp-2">{c.hook_reason}</p>
-              </div>
-            ))
+              );
+            })
           )}
         </aside>
 
         {/* CENTER: LIVE REMOTION PLAYER CANVAS (DRAG-TO-FRAME) */}
-        <section className="lg:col-span-5 flex flex-col items-center justify-center p-4 bg-zinc-950 relative overflow-y-auto">
+        <section className="lg:col-span-5 flex flex-col items-center justify-center p-6 studio-grid-bg relative overflow-y-auto">
+          <div className="mb-3 flex items-center gap-2 text-[11px] font-medium text-zinc-400 bg-black/50 backdrop-blur px-3 py-1 rounded-full border border-white/10">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+            <span>
+              Canvas Aktif: <b className="text-zinc-200">{aspectRatio}</b> • Drag untuk geser{" "}
+              <b className="text-amber-300">POV {activeLayerIdx + 1}</b>
+            </span>
+          </div>
+
           <div
             onMouseDown={(e) => {
               const l = layout.layers[activeLayerIdx];
@@ -614,7 +743,7 @@ ${currentClip.hashtags.join(" ")}`;
             }}
             onMouseUp={() => (dragRef.current = null)}
             onMouseLeave={() => (dragRef.current = null)}
-            className="rounded-2xl overflow-hidden border border-zinc-800 shadow-2xl cursor-move select-none"
+            className="rounded-2xl overflow-hidden ring-1 ring-white/15 bg-black shadow-[0_24px_80px_-12px_rgba(0,0,0,0.95)] cursor-move select-none"
             style={{
               width: aspectRatio === "9:16" ? "320px" : "100%",
               maxWidth: aspectRatio === "9:16" ? "320px" : "560px",
@@ -643,17 +772,13 @@ ${currentClip.hashtags.join(" ")}`;
             />
           </div>
 
-          <p className="text-[11px] text-zinc-500 mt-2">
-            Tip: Seret (drag) langsung di layar video untuk menggeser posisi Layer POV {activeLayerIdx + 1}
-          </p>
-
           {/* EXPORT BAR */}
           {currentClip && (
-            <div className="mt-4 w-full max-w-md flex flex-wrap items-center justify-center gap-2">
+            <div className="mt-5 w-full max-w-md flex flex-wrap items-center justify-center gap-2.5">
               <button
                 onClick={handleRenderFinal}
                 disabled={rendering}
-                className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-1.5 transition"
+                className="bg-gradient-to-r from-emerald-400 to-teal-400 hover:brightness-105 disabled:opacity-50 text-zinc-950 font-extrabold text-xs px-5 py-2.5 rounded-xl flex items-center gap-2 shadow-lg shadow-emerald-500/20 transition"
               >
                 {rendering ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                 {rendering ? "Merender di InstaBox..." : `Render ${aspectRatio} Final`}
@@ -661,7 +786,7 @@ ${currentClip.hashtags.join(" ")}`;
 
               <button
                 onClick={copyMetadata}
-                className="bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-semibold px-3.5 py-2.5 rounded-xl flex items-center gap-1.5"
+                className="bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-100 text-xs font-semibold px-4 py-2.5 rounded-xl flex items-center gap-1.5 transition"
               >
                 {copiedMeta ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedMeta ? "Tersalin!" : "Copy Judul & Tagar"}
@@ -672,7 +797,7 @@ ${currentClip.hashtags.join(" ")}`;
                   href={downloadUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="bg-amber-400 text-zinc-950 font-bold text-xs px-4 py-2.5 rounded-xl"
+                  className="bg-gradient-to-r from-amber-400 to-orange-400 text-zinc-950 font-extrabold text-xs px-4 py-2.5 rounded-xl shadow-lg shadow-amber-500/20"
                 >
                   Unduh MP4 Sekarang
                 </a>
@@ -682,32 +807,35 @@ ${currentClip.hashtags.join(" ")}`;
         </section>
 
         {/* RIGHT INSPECTOR: 5 MENU EDIT LENGKAP */}
-        <aside className="lg:col-span-4 border-l border-zinc-800 bg-zinc-900/30 flex flex-col overflow-hidden">
+        <aside className="lg:col-span-4 border-l border-white/10 bg-[#0a0c12]/90 flex flex-col overflow-hidden">
           {/* 5 TABS */}
-          <div className="grid grid-cols-5 border-b border-zinc-800 bg-zinc-950/60">
-            {[
-              { id: "layout", label: "Layout", icon: Layers },
-              { id: "hook", label: "Hook", icon: Type },
-              { id: "subtitle", label: "Subtitle", icon: MessageSquareText },
-              { id: "timeline", label: "Auto-Cut", icon: Scissors },
-              { id: "audio", label: "Audio", icon: Volume2 },
-            ].map((t) => {
-              const Icon = t.icon;
-              return (
-                <button
-                  key={t.id}
-                  onClick={() => setActiveTab(t.id as any)}
-                  className={`py-3 flex flex-col items-center gap-1 text-[11px] font-semibold border-b-2 transition ${
-                    activeTab === t.id
-                      ? "border-amber-400 text-amber-400 bg-zinc-900/60"
-                      : "border-transparent text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  {t.label}
-                </button>
-              );
-            })}
+          <div className="p-2 border-b border-white/10 bg-black/30">
+            <div className="grid grid-cols-5 gap-1 bg-black/50 p-1 rounded-xl border border-white/5">
+              {[
+                { id: "layout", label: "Layout", icon: Layers },
+                { id: "hook", label: "Hook", icon: Type },
+                { id: "subtitle", label: "Subtitle", icon: MessageSquareText },
+                { id: "timeline", label: "Auto-Cut", icon: Scissors },
+                { id: "audio", label: "Audio", icon: Volume2 },
+              ].map((t) => {
+                const Icon = t.icon;
+                const active = activeTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => setActiveTab(t.id as any)}
+                    className={`py-2 rounded-lg flex flex-col items-center gap-1 text-[11px] font-semibold transition-all ${
+                      active
+                        ? "bg-amber-400/15 text-amber-300 border border-amber-400/30 shadow-sm"
+                        : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* TAB CONTENT */}
@@ -716,7 +844,7 @@ ${currentClip.hashtags.join(" ")}`;
             {activeTab === "layout" && (
               <div className="space-y-4">
                 <div>
-                  <label className="font-bold text-zinc-300 block mb-2">Preset Tata Letak ({aspectRatio})</label>
+                  <label className="font-bold text-zinc-200 block mb-2">Preset Tata Letak ({aspectRatio})</label>
                   <div className="grid grid-cols-2 gap-2">
                     {(aspectRatio === "9:16"
                       ? [
@@ -736,10 +864,10 @@ ${currentClip.hashtags.join(" ")}`;
                       <button
                         key={p.id}
                         onClick={() => setLayout(makePresetLayout(p.id as any, aspectRatio, validUrlCount))}
-                        className={`p-2 rounded-lg border text-left font-medium ${
+                        className={`p-2.5 rounded-xl border text-left font-medium transition ${
                           layout.preset === p.id
-                            ? "bg-amber-400/15 border-amber-400 text-amber-300"
-                            : "bg-zinc-950 border-zinc-800 text-zinc-300"
+                            ? "bg-amber-400/15 border-amber-400/60 text-amber-200 shadow-sm"
+                            : "bg-white/[0.02] border-white/10 text-zinc-300 hover:border-white/20"
                         }`}
                       >
                         {p.name}
@@ -748,25 +876,28 @@ ${currentClip.hashtags.join(" ")}`;
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between bg-zinc-950 p-2.5 rounded-lg border border-zinc-800">
-                  <span>Latar Belakang Blur</span>
+                <label className="flex items-center justify-between bg-white/[0.02] p-3 rounded-xl border border-white/10 cursor-pointer">
+                  <span className="font-medium text-zinc-200">Latar Belakang Blur</span>
                   <input
                     type="checkbox"
                     checked={layout.blurBackground}
                     onChange={(e) => setLayout({ ...layout, blurBackground: e.target.checked })}
+                    className="accent-amber-400 w-4 h-4"
                   />
-                </div>
+                </label>
 
                 {/* Layer Selector */}
                 <div>
-                  <label className="font-bold text-zinc-300 block mb-2">Edit Detail Layer POV</label>
+                  <label className="font-bold text-zinc-200 block mb-2">Edit Detail Layer POV</label>
                   <div className="flex gap-1.5 mb-3">
                     {[0, 1, 2].map((idx) => (
                       <button
                         key={idx}
                         onClick={() => setActiveLayerIdx(idx)}
-                        className={`flex-1 py-1.5 rounded-lg font-bold ${
-                          activeLayerIdx === idx ? "bg-amber-400 text-zinc-950" : "bg-zinc-950 text-zinc-400"
+                        className={`flex-1 py-2 rounded-xl font-bold border transition ${
+                          activeLayerIdx === idx
+                            ? "bg-amber-400 text-zinc-950 border-amber-300 shadow-md shadow-amber-500/15"
+                            : "bg-white/[0.02] text-zinc-400 border-white/10 hover:text-zinc-200"
                         }`}
                       >
                         POV {idx + 1}
@@ -775,19 +906,20 @@ ${currentClip.hashtags.join(" ")}`;
                   </div>
 
                   {layout.layers[activeLayerIdx] && (
-                    <div className="space-y-2.5 bg-zinc-950 p-3 rounded-xl border border-zinc-800">
-                      <div className="flex justify-between items-center">
-                        <span>Tampilkan Layer POV {activeLayerIdx + 1}</span>
+                    <div className="space-y-3 bg-white/[0.02] p-3.5 rounded-2xl border border-white/10">
+                      <label className="flex justify-between items-center cursor-pointer">
+                        <span className="font-medium text-zinc-200">Tampilkan Layer POV {activeLayerIdx + 1}</span>
                         <input
                           type="checkbox"
                           checked={layout.layers[activeLayerIdx].visible}
                           onChange={(e) => updateLayer(activeLayerIdx, { visible: e.target.checked })}
+                          className="accent-amber-400 w-4 h-4"
                         />
-                      </div>
+                      </label>
                       <div>
-                        <div className="flex justify-between text-zinc-400">
+                        <div className="flex justify-between text-zinc-400 mb-1.5">
                           <span>Zoom Dalam Kotak</span>
-                          <span>{layout.layers[activeLayerIdx].scale}x</span>
+                          <span className="font-mono text-amber-300">{layout.layers[activeLayerIdx].scale}x</span>
                         </div>
                         <input
                           type="range"
@@ -800,9 +932,9 @@ ${currentClip.hashtags.join(" ")}`;
                         />
                       </div>
                       <div>
-                        <div className="flex justify-between text-zinc-400">
+                        <div className="flex justify-between text-zinc-400 mb-1.5">
                           <span>Geser Crop Horizontal (Facecam)</span>
-                          <span>{layout.layers[activeLayerIdx].innerPanX}%</span>
+                          <span className="font-mono text-amber-300">{layout.layers[activeLayerIdx].innerPanX}%</span>
                         </div>
                         <input
                           type="range"
@@ -820,7 +952,7 @@ ${currentClip.hashtags.join(" ")}`;
                             type="number"
                             value={layout.layers[activeLayerIdx].widthPct}
                             onChange={(e) => updateLayer(activeLayerIdx, { widthPct: Number(e.target.value) })}
-                            className="w-full bg-zinc-900 border border-zinc-800 rounded px-2 py-1 mt-1"
+                            className="w-full bg-black/50 border border-white/10 rounded-lg px-2.5 py-1.5 mt-1 font-mono outline-none"
                           />
                         </div>
                         <div>
@@ -829,7 +961,7 @@ ${currentClip.hashtags.join(" ")}`;
                             type="number"
                             value={layout.layers[activeLayerIdx].heightPct}
                             onChange={(e) => updateLayer(activeLayerIdx, { heightPct: Number(e.target.value) })}
-                            className="w-full bg-zinc-900 border border-zinc-800 rounded px-2 py-1 mt-1"
+                            className="w-full bg-black/50 border border-white/10 rounded-lg px-2.5 py-1.5 mt-1 font-mono outline-none"
                           />
                         </div>
                       </div>
@@ -841,43 +973,44 @@ ${currentClip.hashtags.join(" ")}`;
 
             {/* TAB 2: HOOK & JUDUL BEBAS */}
             {activeTab === "hook" && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between bg-zinc-950 p-2.5 rounded-lg border border-zinc-800">
-                  <span className="font-bold">Aktifkan Hook / Judul Atas</span>
+              <div className="space-y-3.5">
+                <label className="flex items-center justify-between bg-white/[0.02] p-3 rounded-xl border border-white/10 cursor-pointer">
+                  <span className="font-bold text-zinc-200">Aktifkan Hook / Judul Atas</span>
                   <input
                     type="checkbox"
                     checked={hook.enabled}
                     onChange={(e) => setHook({ ...hook, enabled: e.target.checked })}
+                    className="accent-amber-400 w-4 h-4"
                   />
-                </div>
+                </label>
 
                 <div>
-                  <label className="text-zinc-400 block mb-1">Teks Hook Bebas (Suka-Suka Anda)</label>
+                  <label className="text-zinc-400 block mb-1.5">Teks Hook Bebas</label>
                   <textarea
                     rows={3}
                     value={hook.text}
                     onChange={(e) => setHook({ ...hook, text: e.target.value })}
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-sm font-semibold"
+                    className="w-full bg-black/50 border border-white/10 rounded-xl p-3 text-sm font-semibold focus:border-amber-400/60 outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="text-zinc-400 block mb-1">Badge POV / Channel (Opsional)</label>
+                  <label className="text-zinc-400 block mb-1.5">Badge POV / Channel (Opsional)</label>
                   <input
                     value={hook.povBadge}
                     onChange={(e) => setHook({ ...hook, povBadge: e.target.value })}
                     placeholder="Contoh: POV: PLAYER A"
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5"
+                    className="w-full bg-black/50 border border-white/10 rounded-xl px-3 py-2 outline-none"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="text-zinc-400 block mb-1">Durasi Tampil</label>
+                    <label className="text-zinc-400 block mb-1.5">Durasi Tampil</label>
                     <select
                       value={hook.durationMode}
                       onChange={(e) => setHook({ ...hook, durationMode: e.target.value as any })}
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5"
+                      className="w-full bg-black/50 border border-white/10 rounded-xl px-2.5 py-2 outline-none"
                     >
                       <option value="3s">3 Detik Pertama</option>
                       <option value="5s">5 Detik Pertama</option>
@@ -885,22 +1018,24 @@ ${currentClip.hashtags.join(" ")}`;
                     </select>
                   </div>
                   <div>
-                    <label className="text-zinc-400 block mb-1">Ukuran Font ({hook.fontSize}px)</label>
+                    <label className="text-zinc-400 block mb-1.5">
+                      Ukuran Font <span className="font-mono text-amber-300">({hook.fontSize}px)</span>
+                    </label>
                     <input
                       type="range"
                       min={24}
                       max={80}
                       value={hook.fontSize}
                       onChange={(e) => setHook({ ...hook, fontSize: Number(e.target.value) })}
-                      className="w-full mt-2"
+                      className="w-full mt-2.5"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <div className="flex justify-between text-zinc-400">
+                  <div className="flex justify-between text-zinc-400 mb-1.5">
                     <span>Posisi Vertikal Hook</span>
-                    <span>{hook.y}%</span>
+                    <span className="font-mono text-amber-300">{hook.y}%</span>
                   </div>
                   <input
                     type="range"
@@ -912,18 +1047,20 @@ ${currentClip.hashtags.join(" ")}`;
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="text-zinc-400 block mb-1">Warna Teks</label>
+                    <label className="text-zinc-400 block mb-1.5">Warna Teks</label>
                     <input
                       type="color"
                       value={hook.textColor}
                       onChange={(e) => setHook({ ...hook, textColor: e.target.value })}
-                      className="w-full h-8 bg-zinc-950 rounded cursor-pointer"
+                      className="w-full h-9 bg-black/50 border border-white/10 rounded-xl cursor-pointer p-1"
                     />
                   </div>
                   <div>
-                    <label className="text-zinc-400 block mb-1">Opasitas Kotak ({Math.round(hook.bgOpacity * 100)}%)</label>
+                    <label className="text-zinc-400 block mb-1.5">
+                      Opasitas Kotak <span className="font-mono text-amber-300">({Math.round(hook.bgOpacity * 100)}%)</span>
+                    </label>
                     <input
                       type="range"
                       min={0}
@@ -931,7 +1068,7 @@ ${currentClip.hashtags.join(" ")}`;
                       step={0.05}
                       value={hook.bgOpacity}
                       onChange={(e) => setHook({ ...hook, bgOpacity: Number(e.target.value) })}
-                      className="w-full mt-2"
+                      className="w-full mt-2.5"
                     />
                   </div>
                 </div>
@@ -940,14 +1077,14 @@ ${currentClip.hashtags.join(" ")}`;
 
             {/* TAB 3: SUBTITLE EDITOR PER-KATA */}
             {activeTab === "subtitle" && (
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-3.5">
+                <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="text-zinc-400 block mb-1">Gaya Subtitle</label>
+                    <label className="text-zinc-400 block mb-1.5">Gaya Subtitle</label>
                     <select
                       value={subtitleStyle.preset}
                       onChange={(e) => setSubtitleStyle({ ...subtitleStyle, preset: e.target.value as any })}
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5"
+                      className="w-full bg-black/50 border border-white/10 rounded-xl px-2.5 py-2 outline-none"
                     >
                       <option value="hormozi">Hormozi Bold</option>
                       <option value="boxed">Boxed Highlight</option>
@@ -956,22 +1093,22 @@ ${currentClip.hashtags.join(" ")}`;
                     </select>
                   </div>
                   <div>
-                    <label className="text-zinc-400 block mb-1">Kata per Baris</label>
+                    <label className="text-zinc-400 block mb-1.5">Kata per Baris</label>
                     <input
                       type="number"
                       min={1}
                       max={6}
                       value={subtitleStyle.wordsPerLine}
                       onChange={(e) => setSubtitleStyle({ ...subtitleStyle, wordsPerLine: Number(e.target.value) })}
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5"
+                      className="w-full bg-black/50 border border-white/10 rounded-xl px-3 py-2 font-mono outline-none"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <div className="flex justify-between text-zinc-400">
+                  <div className="flex justify-between text-zinc-400 mb-1.5">
                     <span>Posisi Vertikal Subtitle</span>
-                    <span>{subtitleStyle.y}%</span>
+                    <span className="font-mono text-amber-300">{subtitleStyle.y}%</span>
                   </div>
                   <input
                     type="range"
@@ -984,17 +1121,17 @@ ${currentClip.hashtags.join(" ")}`;
                 </div>
 
                 <div>
-                  <label className="font-bold text-zinc-300 block mb-1.5">
-                    Koreksi Teks Per-Kata (Klik untuk Edit / Bintang = Highlight)
+                  <label className="font-bold text-zinc-200 block mb-2">
+                    Koreksi Teks Per-Kata (Klik Edit / ★ Highlight)
                   </label>
-                  <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 max-h-72 overflow-y-auto flex flex-wrap gap-1.5">
+                  <div className="bg-black/40 border border-white/10 rounded-2xl p-3 max-h-72 overflow-y-auto flex flex-wrap gap-1.5">
                     {currentClip?.words.map((w, idx) => (
                       <div
                         key={w.id}
-                        className={`flex items-center gap-1 px-2 py-1 rounded-lg border ${
+                        className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border transition ${
                           w.highlight
-                            ? "bg-amber-400/20 border-amber-400 text-amber-200"
-                            : "bg-zinc-900 border-zinc-800 text-zinc-200"
+                            ? "bg-amber-400/20 border-amber-400/60 text-amber-200"
+                            : "bg-white/[0.03] border-white/10 text-zinc-200"
                         }`}
                       >
                         <input
@@ -1006,7 +1143,7 @@ ${currentClip.hashtags.join(" ")}`;
                         <button
                           onClick={() => updateWord(idx, { highlight: !w.highlight })}
                           title="Tandai Highlight"
-                          className="text-[10px] text-amber-400 hover:scale-125"
+                          className="text-[10px] text-amber-400 hover:scale-125 transition"
                         >
                           ★
                         </button>
@@ -1027,21 +1164,21 @@ ${currentClip.hashtags.join(" ")}`;
             {/* TAB 4: TIMELINE & SMART AUTO-CUT */}
             {activeTab === "timeline" && (
               <div className="space-y-3">
-                <p className="text-zinc-400">
-                  Segmen aktif hasil <b>Smart Auto-Cut</b> (jeda hening otomatis dibuang). Atur kamera POV aktif atau kecepatan per segmen:
+                <p className="text-zinc-400 leading-relaxed">
+                  Segmen aktif hasil <b className="text-zinc-200">Smart Auto-Cut</b> (jeda hening dibuang otomatis). Atur kamera POV aktif atau kecepatan per segmen:
                 </p>
 
-                <div className="space-y-2 max-h-80 overflow-y-auto">
+                <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                   {currentClip?.cuts.map((cut, idx) => (
-                    <div key={cut.id} className="bg-zinc-950 border border-zinc-800 p-2.5 rounded-xl space-y-2">
+                    <div key={cut.id} className="bg-white/[0.02] border border-white/10 p-3 rounded-2xl space-y-2">
                       <div className="flex items-center justify-between font-semibold">
-                        <span className="text-amber-400">
-                          Segmen #{idx + 1} ({cut.start}s – {cut.end}s)
+                        <span className="text-amber-300 font-mono">
+                          #{idx + 1} ({cut.start}s – {cut.end}s)
                         </span>
                         <select
                           value={cut.activePov}
                           onChange={(e) => updateCut(idx, { activePov: Number(e.target.value) })}
-                          className="bg-zinc-900 border border-zinc-700 rounded px-2 py-0.5 text-[11px]"
+                          className="bg-black/60 border border-white/10 rounded-lg px-2 py-1 text-[11px] outline-none"
                         >
                           {urls.map((_, pIdx) => (
                             <option key={pIdx} value={pIdx}>
@@ -1052,12 +1189,12 @@ ${currentClip.hashtags.join(" ")}`;
                       </div>
 
                       <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <label className="flex items-center gap-1.5">
+                        <label className="flex items-center gap-1.5 text-zinc-300">
                           <span>Speed:</span>
                           <select
                             value={cut.speed}
                             onChange={(e) => updateCut(idx, { speed: Number(e.target.value) })}
-                            className="bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5"
+                            className="bg-black/60 border border-white/10 rounded-lg px-2 py-0.5 font-mono outline-none"
                           >
                             <option value={1}>1.0x</option>
                             <option value={1.15}>1.15x</option>
@@ -1065,11 +1202,12 @@ ${currentClip.hashtags.join(" ")}`;
                           </select>
                         </label>
 
-                        <label className="flex items-center gap-1.5">
+                        <label className="flex items-center gap-1.5 text-zinc-300 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={Boolean(cut.zoomPunch)}
                             onChange={(e) => updateCut(idx, { zoomPunch: e.target.checked })}
+                            className="accent-amber-400"
                           />
                           <span>Zoom Punch</span>
                         </label>
@@ -1084,15 +1222,17 @@ ${currentClip.hashtags.join(" ")}`;
             {activeTab === "audio" && (
               <div className="space-y-4">
                 <div>
-                  <label className="font-bold text-zinc-300 block mb-2">
-                    Volume & Fine-Tune Sinkronisasi Mabar (Anti-Echo)
+                  <label className="font-bold text-zinc-200 block mb-2.5">
+                    Volume &amp; Fine-Tune Sinkronisasi Mabar (Anti-Echo)
                   </label>
                   <div className="space-y-2.5">
                     {urls.map((_, idx) => (
-                      <div key={idx} className="bg-zinc-950 border border-zinc-800 p-3 rounded-xl space-y-2">
+                      <div key={idx} className="bg-white/[0.02] border border-white/10 p-3.5 rounded-2xl space-y-2.5">
                         <div className="flex justify-between font-semibold">
-                          <span>Audio POV {idx + 1}</span>
-                          <span>{Math.round((audioMix.povVolumes[idx] ?? 0) * 100)}%</span>
+                          <span className="text-zinc-200">Audio POV {idx + 1}</span>
+                          <span className="font-mono text-amber-300">
+                            {Math.round((audioMix.povVolumes[idx] ?? 0) * 100)}%
+                          </span>
                         </div>
                         <input
                           type="range"
@@ -1109,9 +1249,9 @@ ${currentClip.hashtags.join(" ")}`;
                         />
 
                         {idx > 0 && (
-                          <div className="flex items-center justify-between pt-1 border-t border-zinc-800">
-                            <span className="text-zinc-400">
-                              Geser Sync: {(audioMix.syncNudgeSec[idx] ?? 0).toFixed(2)}s
+                          <div className="flex items-center justify-between pt-2 border-t border-white/10">
+                            <span className="text-zinc-400 font-mono">
+                              Sync: {(audioMix.syncNudgeSec[idx] ?? 0).toFixed(2)}s
                             </span>
                             <div className="flex gap-1">
                               {[-0.1, -0.05, 0.05, 0.1].map((delta) => (
@@ -1122,7 +1262,7 @@ ${currentClip.hashtags.join(" ")}`;
                                     next[idx] = Number(((next[idx] ?? 0) + delta).toFixed(2));
                                     setAudioMix({ ...audioMix, syncNudgeSec: next });
                                   }}
-                                  className="bg-zinc-900 hover:bg-zinc-800 px-2 py-0.5 rounded border border-zinc-700 text-[11px]"
+                                  className="bg-black/50 hover:bg-white/10 px-2 py-1 rounded-lg border border-white/10 text-[11px] font-mono transition"
                                 >
                                   {delta > 0 ? `+${delta}s` : `${delta}s`}
                                 </button>

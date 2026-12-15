@@ -8,7 +8,7 @@ from typing import List, Literal, Optional, Dict, Any
 import numpy as np
 from scipy import signal
 import soundfile as sf
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -38,6 +38,7 @@ app.mount("/bgm", StaticFiles(directory=str(BGM_DIR)), name="bgm")
 
 class AnalyzeRequest(BaseModel):
     urls: List[str]
+    job_id: Optional[str] = None
     llm_provider: Literal["gemini", "groq", "openrouter"] = "gemini"
     api_key: str
     model_name: Optional[str] = None
@@ -365,6 +366,23 @@ def detect_viral_moments(
     return all_candidates[:max_clips]
 
 
+
+@app.post("/api/upload-source")
+async def upload_source(
+    job_id: str = Form(...),
+    filename: str = Form(...),
+    file: UploadFile = File(...),
+):
+    safe_name = Path(filename).name
+    job_dir = WORKSPACE / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    dest = job_dir / safe_name
+    with open(dest, "wb") as f:
+        while chunk := await file.read(1024 * 1024):
+            f.write(chunk)
+    return {"status": "ok", "path": str(dest)}
+
+
 @app.post("/api/analyze")
 async def analyze_videos(req: AnalyzeRequest):
     if not req.urls:
@@ -372,7 +390,7 @@ async def analyze_videos(req: AnalyzeRequest):
     if not req.api_key:
         raise HTTPException(status_code=400, detail="API Key LLM wajib diisi.")
 
-    job_id = str(abs(hash("_".join(req.urls))))[:12]
+    job_id = req.job_id or str(abs(hash("_".join(req.urls))))[:12]
     job_dir = WORKSPACE / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
 
