@@ -31,6 +31,47 @@ async function runYtDlp(args: string[]) {
   );
 }
 
+async function uploadFileToBackend(
+  cleanBackend: string,
+  jobId: string,
+  filename: string,
+  tmpPath: string
+) {
+  const url = `${cleanBackend}/api/upload-source`;
+  try {
+    const { stdout } = await execFileAsync(
+      'curl',
+      [
+        '-sS',
+        '-f',
+        '-F',
+        `job_id=${jobId}`,
+        '-F',
+        `filename=${filename}`,
+        '-F',
+        `file=@${tmpPath}`,
+        url,
+      ],
+      { maxBuffer: 10 * 1024 * 1024 }
+    );
+    return stdout;
+  } catch (curlErr: any) {
+    if (curlErr?.code !== 'ENOENT') {
+      throw new Error(`Upload ke InstaBox gagal: ${curlErr?.stderr || curlErr?.message}`);
+    }
+    const fileBuf = await fs.promises.readFile(tmpPath);
+    const form = new FormData();
+    form.append('job_id', jobId);
+    form.append('filename', filename);
+    form.append('file', new Blob([fileBuf]), filename);
+    const uploadRes = await fetch(url, { method: 'POST', body: form });
+    if (!uploadRes.ok) {
+      throw new Error(`Upload ke InstaBox gagal (${uploadRes.status}): ${await uploadRes.text()}`);
+    }
+    return await uploadRes.text();
+  }
+}
+
 function localYtDlpBridge(): Plugin {
   return {
     name: 'local-ytdlp-bridge',
@@ -46,11 +87,19 @@ function localYtDlpBridge(): Plugin {
           for await (const chunk of req) chunks.push(chunk as Buffer);
           const body = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
           const { backendUrl, jobId, url, mode, filename, startSec, endSec } = body;
+          const cleanBackend = String(backendUrl || '').replace(/\/$/, '');
 
           const tmpPath = path.join(os.tmpdir(), `autoclipper_${Date.now()}_${path.basename(filename)}`);
           let args: string[] = [];
           if (mode === 'audio') {
-            args = ['-f', 'bestaudio[ext=m4a]/bestaudio', '--no-playlist', '-o', tmpPath, url];
+            args = [
+              '-f',
+              'worstaudio[ext=m4a]/bestaudio[abr<=64]/bestaudio[ext=m4a]/bestaudio',
+              '--no-playlist',
+              '-o',
+              tmpPath,
+              url,
+            ];
           } else if (mode === 'preview') {
             args = [
               '-f',
@@ -76,29 +125,25 @@ function localYtDlpBridge(): Plugin {
           }
 
           await runYtDlp(args);
-
-          const fileBuf = await fs.promises.readFile(tmpPath);
-          const form = new FormData();
-          form.append('job_id', jobId);
-          form.append('filename', filename);
-          form.append('file', new Blob([fileBuf]), filename);
-
-          const uploadRes = await fetch(`${backendUrl.replace(/\/$/, '')}/api/upload-source`, {
-            method: 'POST',
-            body: form,
-          });
-          await fs.promises.unlink(tmpPath).catch(() => {});
-
-          if (!uploadRes.ok) {
-            throw new Error(`Upload ke InstaBox gagal (${uploadRes.status}): ${await uploadRes.text()}`);
+          const stat = await fs.promises.stat(tmpPath);
+          const sizeMb = (stat.size / (1024 * 1024)).toFixed(1);
+          if (stat.size > 31 * 1024 * 1024 && cleanBackend.includes('instabox.tech')) {
+            await fs.promises.unlink(tmpPath).catch(() => {});
+            throw new Error(
+              `Ukuran file (${sizeMb} MB) melebihi batas upload 32 MB di URL publik InstaBox Free. Gunakan "instabox port-forward" + http://localhost:8000 atau isi Rentang Menit.`
+            );
           }
+
+          await uploadFileToBackend(cleanBackend, jobId, filename, tmpPath);
+          await fs.promises.unlink(tmpPath).catch(() => {});
 
           res.setHeader('Content-Type', 'application/json');
           res.end(JSON.stringify({ ok: true }));
         } catch (err: any) {
+          const detail = err?.cause?.message || err?.cause?.code || err?.message || String(err);
           res.statusCode = 500;
           res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({ error: err?.message || String(err) }));
+          res.end(JSON.stringify({ error: detail }));
         }
       });
     },

@@ -243,7 +243,7 @@ export default function App() {
           ? "Menyelaraskan audio Multi-POV, transkripsi, & deteksi momen..."
           : "Mengekstrak audio, transkripsi, & mendeteksi momen viral..."
       );
-      const res = await fetch(`${cleanBackend}/api/analyze`, {
+      const startRes = await fetch(`${cleanBackend}/api/analyze-start`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -257,8 +257,23 @@ export default function App() {
           end_range_sec: endRangeMin ? parseFloat(endRangeMin) * 60 : null,
         }),
       });
-      if (!res.ok) throw new Error(await res.text());
-      const data = await res.json();
+      if (!startRes.ok) throw new Error(await startRes.text());
+
+      let data: any = null;
+      while (true) {
+        await new Promise((r) => setTimeout(r, 3000));
+        const stRes = await fetch(`${cleanBackend}/api/analyze-status/${newJobId}`);
+        if (!stRes.ok) throw new Error(await stRes.text());
+        const st = await stRes.json();
+        if (st.progress) setLoadingText(st.progress);
+        if (st.status === "done") {
+          data = st.result;
+          break;
+        }
+        if (st.status === "error") {
+          throw new Error(st.error || "Analisis gagal di server InstaBox.");
+        }
+      }
 
       setJobId(data.job_id);
       setOffsets(data.offsets);

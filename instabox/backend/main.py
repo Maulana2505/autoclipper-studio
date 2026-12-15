@@ -1,4 +1,5 @@
 import os
+import asyncio
 import json
 import subprocess
 import gc
@@ -33,6 +34,8 @@ WORKSPACE.mkdir(parents=True, exist_ok=True)
 BGM_DIR.mkdir(parents=True, exist_ok=True)
 
 app.mount("/files", StaticFiles(directory=str(WORKSPACE)), name="files")
+JOBS: Dict[str, Dict[str, Any]] = {}
+
 app.mount("/bgm", StaticFiles(directory=str(BGM_DIR)), name="bgm")
 
 
@@ -152,7 +155,7 @@ def transcribe_unlimited_audio(audio_path: Path, job_dir: Path, start_range: Opt
         chunk_wav = job_dir / f"chunk_{chunk_idx}.wav"
         extract_wav_segment(audio_path, chunk_wav, curr, dur, sr=16000)
 
-        segments, _ = model.transcribe(str(chunk_wav), word_timestamps=True)
+        segments, _ = model.transcribe(sf.read(str(chunk_wav), dtype="float32")[0], word_timestamps=True)
         lines = []
         for seg in segments:
             abs_start = round(curr + seg.start, 2)
@@ -381,6 +384,89 @@ async def upload_source(
         while chunk := await file.read(1024 * 1024):
             f.write(chunk)
     return {"status": "ok", "path": str(dest)}
+
+
+def _run_analyze_sync(job_id: str, req: AnalyzeRequest) -> Dict[str, Any]:
+    job_dir = WORKSPACE / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+
+    JOBS[job_id]["progress"] = "Menyiapkan audio..."
+    audio_paths = []
+    for idx, url in enumerate(req.urls[:3]):
+        apath = job_dir / f"audio_pov_{idx}.m4a"
+        download_audio(url, apath)
+        audio_paths.append(apath)
+
+    offsets = [0.0]
+    if len(audio_paths) > 1:
+        JOBS[job_id]["progress"] = "Menyelaraskan audio Multi-POV..."
+        for idx in range(1, len(audio_paths)):
+            off = compute_audio_offset(audio_paths[0], audio_paths[idx], job_dir, idx)
+            offsets.append(off)
+
+    JOBS[job_id]["progress"] = "Mentranskripsi audio dengan Whisper (sedang memproses)..."
+    chunks, all_words = transcribe_unlimited_audio(
+        audio_paths[0], job_dir, req.start_range_sec, req.end_range_sec
+    )
+
+    JOBS[job_id]["progress"] = "Mendeteksi momen viral dengan AI LLM..."
+    clips = detect_viral_moments(
+        chunks, req.llm_provider, req.api_key, req.model_name, req.max_clips, req.category
+    )
+
+    JOBS[job_id]["progress"] = "Menyusun Smart Auto-Cut & subtitle per-kata..."
+    for idx, clip in enumerate(clips):
+        c_start = clip["start_sec"]
+        c_end = clip["end_sec"]
+        clip["id"] = f"clip_{idx}"
+        clip["words"] = [
+            {
+                "id": w["id"],
+                "word": w["word"],
+                "start": round(w["start"] - c_start, 2),
+                "end": round(w["end"] - c_start, 2),
+                "highlight": False
+            }
+            for w in all_words
+            if w["start"] >= c_start and w["end"] <= c_end
+        ]
+        clip["cuts"] = generate_smart_cuts(
+            audio_paths, offsets, c_start, c_end, job_dir, req.silence_threshold_sec
+        )
+
+    return {
+        "job_id": job_id,
+        "offsets": offsets,
+        "pov_count": len(audio_paths),
+        "clips": clips
+    }
+
+
+async def _background_analyze(job_id: str, req: AnalyzeRequest):
+    try:
+        res = await asyncio.to_thread(_run_analyze_sync, job_id, req)
+        JOBS[job_id] = {"status": "done", "progress": "Selesai!", "result": res}
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        JOBS[job_id] = {"status": "error", "progress": "Gagal", "error": str(e)}
+
+
+@app.post("/api/analyze-start")
+async def analyze_start(req: AnalyzeRequest):
+    if not req.urls:
+        raise HTTPException(status_code=400, detail="Masukkan minimal 1 URL YouTube.")
+    if not req.api_key:
+        raise HTTPException(status_code=400, detail="API Key LLM wajib diisi.")
+    job_id = req.job_id or str(abs(hash("_".join(req.urls))))[:12]
+    JOBS[job_id] = {"status": "running", "progress": "Memulai analisis di InstaBox..."}
+    asyncio.create_task(_background_analyze(job_id, req))
+    return {"job_id": job_id, "status": "running"}
+
+
+@app.get("/api/analyze-status/{job_id}")
+async def analyze_status(job_id: str):
+    return JOBS.get(job_id, {"status": "error", "error": "Job tidak ditemukan (mungkin server baru restart)."})
 
 
 @app.post("/api/analyze")
